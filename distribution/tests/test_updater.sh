@@ -22,9 +22,9 @@ mkdir "$4"
 work=$(realpath "$4")
 here=$(realpath "$(dirname "$0")/..")
 port=${PORT:-8765}
-url="http://localhost:$port/"
+url="http://127.0.0.1:$port/"
 mkdir "$work/site"
-python3 -m http.server "$port" --bind localhost --directory "$work/site" \
+python3 -m http.server "$port" --bind 127.0.0.1 --directory "$work/site" \
   > "$work/server.log" 2>&1 &
 trap "kill $!" EXIT
 
@@ -38,7 +38,11 @@ updater() {  # <Fiji directory> <updater arguments...>
 
 update() {  # Update, then apply the staged files as Fiji does when starting.
   local fiji=$1 file
-  updater "$fiji" update
+  updater "$fiji" update 2>&1 | tee "$work/update.log"
+  if grep "Could not update from site" "$work/update.log"; then
+    echo "FAIL  an update site was not reachable"
+    exit 1
+  fi
   [[ -d "$fiji/update" ]] || return 0
   mkdir "$fiji/replaced"
   while read -r file; do

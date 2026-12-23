@@ -20,7 +20,8 @@ are very grateful. If something is wrong with this build, please
 [tell us](https://github.com/ramonaoptics/ImageJ/issues) first.
 
 How it is built and released is described in
-[distribution/README.md](distribution/README.md). The original ImageJ README
+[distribution/README.md](distribution/README.md). Our additions, and when we
+will drop them, are listed in [CLAUDE.md](CLAUDE.md). The original ImageJ README
 follows.
 
 ---

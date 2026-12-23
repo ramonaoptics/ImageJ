@@ -44,9 +44,9 @@ git fetch --tags https://github.com/imagej/ImageJ.git
 git rebase --onto v1.54r v1.54p ramona
 ```
 
-Then force-push the branch and tag a release. Drop patches that upstream has
-merged. Once none remain this distribution has done its job; users can then go
-back to the official Fiji by removing the `Ramona Optics` update site.
+Then force-push the branch and tag a release. Leave out patches that the new
+version already has. [CLAUDE.md](../CLAUDE.md) lists our patches, how to tell
+that one is no longer needed, and what to do when none remain.
 
 ## Tests
 

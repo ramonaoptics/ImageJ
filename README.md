@@ -1,4 +1,29 @@
-[![](https://github.com/imagej/ImageJ/actions/workflows/build-main.yml/badge.svg)](https://github.com/imagej/ImageJ/actions/workflows/build-main.yml)
+# Fiji with Zstandard TIFF support
+
+This is an unofficial build of [Fiji], the "batteries included" distribution of
+ImageJ, with two additions that we use every day at
+[Ramona Optics](https://github.com/ramonaoptics):
+
+* **Zstandard TIFFs open directly** with ImageJ's own reader
+  ([imagej/ImageJ#299](https://github.com/imagej/ImageJ/pull/299)).
+* **Compressed stacks keep their slice labels, ROI, overlay and properties**, as
+  uncompressed ones do ([imagej/ImageJ#300](https://github.com/imagej/ImageJ/pull/300)).
+
+**[Download it for Windows, macOS or Linux](https://github.com/ramonaoptics/ImageJ/releases/latest)**,
+or add the update site `https://ramonaoptics.github.io/ImageJ/` to the Fiji you
+already have (*Help > Update... > Manage Update Sites*).
+
+Both additions are proposed to ImageJ itself, and everything else is the
+official Fiji, which keeps updating itself as usual. Fiji and ImageJ are the
+work of [their authors and communities](https://imagej.net/people/), to whom we
+are very grateful. If something is wrong with this build, please
+[tell us](https://github.com/ramonaoptics/ImageJ/issues) first.
+
+How it is built and released is described in
+[distribution/README.md](distribution/README.md). The original ImageJ README
+follows.
+
+---
 
 # ImageJ
 

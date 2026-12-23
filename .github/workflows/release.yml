@@ -1,0 +1,215 @@
+# Tests every change. For a tag like v1.54p-ramona.1 it also packages Fiji for
+# all platforms, publishes a GitHub release and updates the update site.
+# See distribution/README.md.
+name: release
+
+on:
+  push:
+    branches: [ramona]
+    tags: ["v*-ramona.*"]
+  pull_request:
+    branches: [ramona]
+  schedule:
+    # Notice when a new Fiji no longer works with the patches.
+    - cron: "23 5 * * 1"
+  workflow_dispatch:
+    inputs:
+      package:
+        description: Also build the packages, as artifacts, without releasing
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  FIJI_URL: https://downloads.imagej.net/fiji/latest
+  SITE_URL: https://ramonaoptics.github.io/ImageJ/
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      timestamp: ${{ steps.version.outputs.timestamp }}
+      checksum: ${{ steps.jar.outputs.checksum }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0  # the patches are the difference to an upstream tag
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: zulu
+          java-version: "11"
+
+      - name: Choose the version
+        id: version
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/* ]]; then
+            version=${GITHUB_REF_NAME#v}
+          else
+            base=$(sed -n 's/.* VERSION = "\(.*\)";.*/\1/p' ij/ImageJ.java)
+            version=$base-ramona.0.dev$GITHUB_RUN_NUMBER
+          fi
+          echo "version=$version" | tee -a "$GITHUB_OUTPUT"
+          echo "timestamp=$(date -u +%Y%m%d%H%M%S)" | tee -a "$GITHUB_OUTPUT"
+
+      - name: Fetch upstream tags
+        run: git fetch --tags https://github.com/imagej/ImageJ.git
+
+      - name: Download Fiji
+        run: |
+          curl -fsSL --retry 5 -O "$FIJI_URL/fiji-latest-linux64-jdk.zip"
+          echo "$(curl -fsSL --retry 5 "$FIJI_URL/fiji-latest-linux64-jdk.zip.sha256")  fiji-latest-linux64-jdk.zip" | sha256sum -c
+          unzip -q fiji-latest-linux64-jdk.zip -d official
+
+      - name: Build ij.jar
+        id: jar
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          distribution/build_jar.sh official/Fiji "$VERSION" build
+          checksum=$(official/Fiji/java/linux64/*/bin/java -cp "official/Fiji/jars/*" \
+            distribution/JarDigest.java "build/ij-$VERSION.jar")
+          echo "checksum=$checksum" | tee -a "$GITHUB_OUTPUT"
+
+      - name: Test the updater
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          CHECKSUM: ${{ steps.jar.outputs.checksum }}
+        run: |
+          distribution/tests/test_updater.sh fiji-latest-linux64-jdk.zip \
+            "build/ij-$VERSION.jar" "$CHECKSUM" updater-test
+
+      - name: Test opening images
+        run: |
+          fiji=updater-test/fresh/Fiji
+          "$fiji"/java/linux64/*/bin/java -Djava.awt.headless=true -cp "$fiji/jars/*" \
+            distribution/tests/SmokeTest.java distribution/tests/data
+
+      - name: Test the Fiji launcher
+        run: |
+          timeout 300 updater-test/fresh/Fiji/fiji --headless \
+            -macro "$PWD/distribution/tests/launch.ijm" \
+            "$PWD/distribution/tests/data/gray16_zstd-predictor.tif" | tee launch.log
+          grep "RESULT 41x37 channels=3 label=GFP" launch.log
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: jar
+          path: build/ij-*.jar
+
+  package:
+    needs: test
+    if: startsWith(github.ref, 'refs/tags/') || (github.event_name == 'workflow_dispatch' && inputs.package)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      matrix:
+        include:
+          - {fiji: linux64, name: linux-x64}
+          - {fiji: linux-arm64, name: linux-arm64}
+          - {fiji: macos64, name: macos-x64}
+          - {fiji: macos-arm64, name: macos-arm64}
+          - {fiji: win64, name: windows-x64}
+          - {fiji: win-arm64, name: windows-arm64}
+    env:
+      VERSION: ${{ needs.test.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: jar
+          path: build
+
+      - name: Download Fiji
+        run: |
+          source=fiji-latest-${{ matrix.fiji }}-jdk.zip
+          curl -fsSL --retry 5 -O "$FIJI_URL/$source"
+          echo "$(curl -fsSL --retry 5 "$FIJI_URL/$source.sha256")  $source" | sha256sum -c
+          mkdir packages
+          mv "$source" "packages/fiji-$VERSION-${{ matrix.name }}.zip"
+
+      - name: Package
+        run: |
+          package=packages/fiji-$VERSION-${{ matrix.name }}.zip
+          distribution/dist.py package --zip "$package" --url "$SITE_URL" \
+            --jar "build/ij-$VERSION.jar" \
+            --checksum "${{ needs.test.outputs.checksum }}" \
+            --timestamp "${{ needs.test.outputs.timestamp }}"
+          unzip -tq "$package"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: package-${{ matrix.name }}
+          path: packages/*.zip
+          compression-level: 0
+          retention-days: 5
+
+  release:
+    needs: [test, package]
+    if: startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      VERSION: ${{ needs.test.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v8
+        with:
+          path: assets
+          merge-multiple: true
+
+      - name: Create the update site
+        run: |
+          previous=()
+          last=$(gh release list --exclude-drafts --exclude-pre-releases --limit 1 --json tagName --jq '.[].tagName')
+          if [[ -n "$last" ]]; then
+            gh release download "$last" --pattern db.xml.gz --dir previous
+            previous=(--previous previous/db.xml.gz)
+          fi
+          distribution/dist.py site --out site "${previous[@]}" \
+            --jar "assets/ij-$VERSION.jar" \
+            --checksum "${{ needs.test.outputs.checksum }}" \
+            --timestamp "${{ needs.test.outputs.timestamp }}"
+          cp site/db.xml.gz assets/
+
+      - name: Publish the release
+        run: |
+          (cd assets && sha256sum -- * > SHA256SUMS)
+          sed "s/@VERSION@/$VERSION/g" distribution/release-notes.md > notes.md
+          # A draft first, so that nobody sees a release with missing files.
+          gh release create "$GITHUB_REF_NAME" --draft --verify-tag \
+            --title "Fiji with ImageJ $VERSION" --notes-file notes.md
+          gh release upload "$GITHUB_REF_NAME" assets/*
+          gh release edit "$GITHUB_REF_NAME" --draft=false --latest
+
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: site
+
+  # Last, because this is what offers the new version to existing users.
+  update-site:
+    needs: release
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - id: deploy
+        uses: actions/deploy-pages@v5

@@ -92,11 +92,23 @@ python3 "$here/dist.py" site --out "$work/site" \
   --previous "$work/previous-site/db.xml.gz" \
   --jar "$jar" --checksum "$checksum" --timestamp 20200102000000
 
+expect_unmodified() {  # <Fiji directory> <description>
+  # Otherwise users are greeted with "There are locally modified files!"
+  updater "$1" list-modified | tee "$work/modified.log"
+  if grep -F "(MODIFIED)" "$work/modified.log"; then
+    echo "FAIL  $2"
+    exit 1
+  fi
+  echo "ok    $2"
+}
+
+expect_unmodified "$work/fresh/Fiji" "a fresh package has no modified files"
 update "$work/fresh/Fiji"
 expect_patched "$work/fresh/Fiji" "updating keeps the patched ij.jar"
 
 update "$work/old/Fiji"
 expect_patched "$work/old/Fiji" "an older release updates to this one"
+expect_unmodified "$work/old/Fiji" "it has no modified files afterwards"
 
 unzip -q "$zip" -d "$work/stock"
 updater "$work/stock/Fiji" add-update-site "Ramona Optics" "$url"

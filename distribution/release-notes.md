@@ -15,8 +15,8 @@ Unzip it somewhere you can write to, such as your home folder, and start Fiji. J
 
 **Already have Fiji?** In *Help > Update...*, choose *Manage Update Sites*, add a site named `Ramona Optics` with the URL `https://ramonaoptics.github.io/ImageJ/`, and apply the changes.
 
-Fiji's updater works as usual: everything except `ij.jar` still comes from the Fiji developers.
+Fiji's updater works as usual: everything except `ij.jar` and `WELCOME.md` still comes from the Fiji developers.
 
 ## Source and credits
 
-Fiji and ImageJ are the work of [their authors and communities](https://imagej.net/people/). Everything except `ij.jar` is taken unchanged from the official Fiji download; its source is available from the [Fiji](https://github.com/fiji), [ImageJ](https://github.com/imagej) and [SciJava](https://github.com/scijava) projects. The source of `ij.jar` is this repository at this tag.
+Fiji and ImageJ are the work of [their authors and communities](https://imagej.net/people/). Everything except `ij.jar` and `WELCOME.md` is taken unchanged from the official Fiji download; its source is available from the [Fiji](https://github.com/fiji), [ImageJ](https://github.com/imagej) and [SciJava](https://github.com/scijava) projects. The source of `ij.jar` is this repository at this tag.

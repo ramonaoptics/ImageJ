@@ -1,18 +1,25 @@
 #!/usr/bin/env python3
 """Turn an official Fiji into the Ramona Optics build of it.
 
-    dist.py site     write the update site that serves the patched ij.jar
-    dist.py package  put the patched ij.jar and that update site into a Fiji zip
+    dist.py site     write the update site that serves our files
+    dist.py package  put our files and that update site into a Fiji zip
+
+Our files are the patched ij.jar and WELCOME.md.
 
 Fiji's updater lets one update site override a file from another; the site
 listed last wins. The packages therefore list our site after the official one.
 Fiji then keeps updating everything else as usual, but never replaces our
-ij.jar with the unpatched one.
+files with the official ones.
+
+The updater warns about "locally modified files" when a file that it knows has
+a checksum that no update site lists. So every file of Fiji that we change has
+to be on our update site as well.
 
 Only the standard library and the "zip" command are needed.
 """
 import argparse
 import gzip
+import hashlib
 import re
 import shutil
 import subprocess
@@ -23,10 +30,13 @@ from pathlib import Path
 from xml.sax.saxutils import quoteattr
 
 SITE_NAME = "Ramona Optics"
-DESCRIPTION = "ImageJ with Zstandard TIFF support and metadata for compressed stacks."
-IJ_PLUGIN = re.compile(
-    r'<plugin [^>]*filename="jars/ij-1\.[^"/]*\.jar"[^>]*>.*?</plugin>', re.DOTALL
-)
+WELCOME = Path(__file__).with_name("WELCOME.md")
+# Release v1.54p-ramona.1 changed this file without listing it on the update site.
+UNLISTED_WELCOME = {
+    "timestamp": "20261223011120",
+    "checksum": "539b92de32bbaefefbd1b1117990d6754872b522",
+    "filename": "WELCOME.md",
+}
 
 
 def read_gz(path):
@@ -38,27 +48,51 @@ def write_gz(path, text):
 
 
 def released_versions(database):
-    """All versions listed in an earlier database of ours, current one last."""
-    plugin = ET.fromstring(read_gz(database)).find("plugin")
-    versions = [dict(v.attrib) for v in plugin.findall("previous-version")]
-    current = plugin.find("version").attrib
-    versions.append(
-        {
-            "timestamp": current["timestamp"],
-            "checksum": current["checksum"],
-            "filename": plugin.attrib["filename"],
-        }
-    )
-    return versions
+    """Versions of each file in an earlier database of ours, current one last."""
+    released = {}
+    for plugin in ET.fromstring(read_gz(database)).findall("plugin"):
+        versions = [dict(v.attrib) for v in plugin.findall("previous-version")]
+        current = plugin.find("version").attrib
+        versions.append(
+            {
+                "timestamp": current["timestamp"],
+                "checksum": current["checksum"],
+                "filename": plugin.attrib["filename"],
+            }
+        )
+        released[file_key(plugin.attrib["filename"])] = versions
+    return released
 
 
-def plugin_xml(filename, checksum, timestamp, size, previous=(), site=None):
+def file_key(filename):
+    """The name without the version, which is how the updater matches files."""
+    return "jars/ij.jar" if filename.startswith("jars/ij-") else filename
+
+
+def our_files(args):
+    """The files we change in Fiji: (name, source, checksum, description)."""
+    # The updater's checksum of anything but a jar covers its name and content.
+    welcome = hashlib.sha1(b"WELCOME.md" + WELCOME.read_bytes()).hexdigest()
+    jar = Path(args.jar).resolve()
+    return [
+        (
+            f"jars/{jar.name}",
+            jar,
+            args.checksum,
+            "ImageJ with Zstandard TIFF support and metadata for compressed stacks.",
+        ),
+        ("WELCOME.md", WELCOME, welcome, "Welcome text of the Ramona Optics build."),
+    ]
+
+
+def plugin_xml(file, timestamp, previous=(), site=None):
+    filename, source, checksum, description = file
     site_attribute = f"update-site={quoteattr(site)} " if site else ""
     lines = [
         f"<plugin {site_attribute}filename={quoteattr(filename)}>",
-        f'<version checksum="{checksum}" timestamp="{timestamp}" filesize="{size}">',
-        f"<description>{DESCRIPTION}</description>",
-        "<author>Wayne Rasband</author>",
+        f'<version checksum="{checksum}" timestamp="{timestamp}" '
+        f'filesize="{source.stat().st_size}">',
+        f"<description>{description}</description>",
         "</version>",
     ]
     # Without its checksum here, the updater would take an older release of
@@ -74,43 +108,52 @@ def plugin_xml(filename, checksum, timestamp, size, previous=(), site=None):
 
 
 def make_site(args):
-    jar = Path(args.jar)
-    previous = released_versions(args.previous) if args.previous else []
-    previous = [v for v in previous if v["checksum"] != args.checksum]
-    if any(int(v["timestamp"]) >= int(args.timestamp) for v in previous):
-        raise SystemExit("error: an earlier release has a newer timestamp")
-    filename = f"jars/{jar.name}"
+    released = released_versions(args.previous) if args.previous else {}
+    if any(int(v[-1]["timestamp"]) >= int(args.timestamp) for v in released.values()):
+        raise SystemExit("error: the previous release has a newer timestamp")
+    released.setdefault("WELCOME.md", [UNLISTED_WELCOME])
     out = Path(args.out)
     (out / "jars").mkdir(parents=True, exist_ok=True)
-    # The updater downloads <site>/<filename>-<timestamp>
-    shutil.copyfile(jar, out / f"{filename}-{args.timestamp}")
-    plugin = plugin_xml(
-        filename, args.checksum, args.timestamp, jar.stat().st_size, previous
-    )
+    plugins = []
+    for file in our_files(args):
+        filename, source, checksum, _ = file
+        previous = [
+            v for v in released.get(file_key(filename), []) if v["checksum"] != checksum
+        ]
+        # The updater downloads <site>/<filename>-<timestamp>
+        shutil.copyfile(source, out / f"{filename}-{args.timestamp}")
+        plugins.append(plugin_xml(file, args.timestamp, previous))
+        print(f"{out}: {filename}, {len(previous)} earlier versions")
     write_gz(
         out / "db.xml.gz",
         '<?xml version="1.0" encoding="UTF-8"?>\n'
-        f"<pluginRecords>\n{plugin}\n</pluginRecords>\n",
+        "<pluginRecords>\n" + "\n".join(plugins) + "\n</pluginRecords>\n",
     )
     (out / "index.html").write_text(
         "<!doctype html><title>Fiji update site</title>"
         "<p>This is an update site for Fiji. See "
         '<a href="https://github.com/ramonaoptics/ImageJ">ramonaoptics/ImageJ</a>.\n'
     )
-    print(f"{out}: {filename}, {len(previous)} earlier versions")
 
 
-def patch_database(text, jar, checksum, timestamp, url):
-    """Point the ij.jar record of an installed Fiji at our update site."""
-    plugin = plugin_xml(
-        f"jars/{jar.name}", checksum, timestamp, jar.stat().st_size, site=SITE_NAME
-    )
-    text, count = IJ_PLUGIN.subn(lambda _: plugin, text)
-    if count != 1:
-        raise SystemExit(f"error: expected one ij.jar in db.xml.gz, found {count}")
+def patch_database(text, files, timestamp, url):
+    """Point the records of our files at our update site."""
+    for file in files:
+        pattern = re.escape(file[0])
+        if file_key(file[0]) == "jars/ij.jar":
+            pattern = r'jars/ij-1\.[^"/]*\.jar'
+        plugin = plugin_xml(file, timestamp, site=SITE_NAME)
+        text, count = re.subn(
+            rf'<plugin [^>]*filename="{pattern}"[^>]*>.*?</plugin>',
+            lambda _: plugin,
+            text,
+            flags=re.DOTALL,
+        )
+        if count != 1:
+            raise SystemExit(f"error: {count} records of {file[0]} in db.xml.gz")
     site = (
         f'<update-site name="{SITE_NAME}" url={quoteattr(url)} '
-        f'description="{DESCRIPTION}" timestamp="0"/>\n    '
+        f'description="Files changed in the Ramona Optics build." timestamp="0"/>\n    '
     )
     # After every other update site, which gives it the highest priority.
     first_plugin = text.index("<plugin ", text.index("<pluginRecords>"))
@@ -120,6 +163,7 @@ def patch_database(text, jar, checksum, timestamp, url):
 def package(args):
     archive = Path(args.zip).resolve()
     jar = Path(args.jar).resolve()
+    files = our_files(args)
     with zipfile.ZipFile(archive) as z:
         names = z.namelist()
         stock = [n for n in names if re.fullmatch(r"Fiji/jars/ij-1\.[^/]*\.jar", n)]
@@ -128,17 +172,16 @@ def package(args):
             raise SystemExit(f"error: expected {expected} in the zip, found {stock}")
         database = z.read("Fiji/db.xml.gz")
         checksums = z.read("Fiji/.checksums").decode("utf-8")
-        welcome = z.read("Fiji/WELCOME.md").decode("utf-8")
     with tempfile.TemporaryDirectory() as tmp:
         fiji = Path(tmp) / "Fiji"
         (fiji / "jars").mkdir(parents=True)
-        shutil.copyfile(jar, fiji / "jars" / jar.name)
+        for filename, source, *_ in files:
+            shutil.copyfile(source, fiji / filename)
         write_gz(
             fiji / "db.xml.gz",
             patch_database(
                 gzip.decompress(database).decode("utf-8"),
-                jar,
-                args.checksum,
+                files,
                 args.timestamp,
                 args.url,
             ),
@@ -148,18 +191,8 @@ def package(args):
             "".join(
                 line
                 for line in checksums.splitlines(True)
-                if "jars/ij-1." not in line
+                if "jars/ij-1." not in line and "WELCOME.md" not in line
             )
-        )
-        (fiji / "WELCOME.md").write_text(
-            welcome.rstrip() + "\n\n"
-            "## About this build\n\n"
-            f"This is an unofficial build of Fiji ({jar.stem}), provided by\n"
-            "[Ramona Optics](https://github.com/ramonaoptics/ImageJ). It differs from\n"
-            "the official one in `ij.jar`, which adds Zstandard TIFF support and keeps\n"
-            "the metadata of compressed stacks, and in the update site for that file.\n"
-            "Please report problems with this build\n"
-            "[to us](https://github.com/ramonaoptics/ImageJ/issues) first.\n"
         )
         # Editing in place keeps permissions, symlinks and signatures intact.
         subprocess.run(["zip", "-q", "-d", archive, stock[0]], check=True)

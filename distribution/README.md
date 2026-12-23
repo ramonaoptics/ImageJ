@@ -4,7 +4,7 @@ The `ramona` branch is an upstream ImageJ release (the one Fiji ships) plus our
 patches and this directory. The `main` branch is a copy of upstream.
 
 GitHub Actions ([release.yml](../.github/workflows/release.yml)) takes the
-official Fiji for each platform and replaces one file, `ij.jar`. In that jar,
+official Fiji for each platform and replaces `ij.jar` and `WELCOME.md`. In the jar,
 only the classes touched by the patches are replaced.
 
 ## Making a release
@@ -26,8 +26,10 @@ Actions tab. The packages are then attached to the run.
 
 Fiji updates itself from update sites. If two sites have the same file, the one
 listed last wins. Our packages list `https://ramonaoptics.github.io/ImageJ/`
-last, and it holds only `ij.jar`. So Fiji's updater keeps everything else
-current and leaves our `ij.jar` alone, even when Fiji ships a newer one.
+last, and it holds only the files we change: `ij.jar` and `WELCOME.md`. So Fiji's updater keeps everything else
+current and leaves these alone, even when Fiji ships newer ones. Any other file
+we change has to be added to `our_files` in `dist.py`, or the updater warns
+users about "locally modified files".
 
 This also means that **users stay on our ImageJ version until we release a
 newer one**, so we need to follow when Fiji moves on.

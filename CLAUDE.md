@@ -49,6 +49,14 @@ Status last checked: 2026-12-23.
 `WELCOME.md` in the packages has a section about this build. It goes away with
 the distribution.
 
+The FlowJ plugin is left out, because it gets in the way of other plugins that
+we use. A maintainer asked for this on 2026-12-24, and it is not proposed
+upstream. An empty jar on our update site takes its place, see "Leaving out a
+plugin" in `distribution/README.md`. Bringing FlowJ back has not been tried.
+Dropping the placeholder from the site is probably not enough, because the
+updater would then take the installed placeholder for a file the user modified.
+Test it with `tests/test_updater.sh` first.
+
 ## Is an addition standard yet?
 
 What counts is the ImageJ version **that Fiji ships**, not whether the pull

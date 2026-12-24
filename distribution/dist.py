@@ -4,7 +4,8 @@
     dist.py site     write the update site that serves our files
     dist.py package  put our files and that update site into a Fiji zip
 
-Our files are the patched ij.jar and WELCOME.md.
+Our files are the patched ij.jar, WELCOME.md and an empty jar that takes the
+place of the FlowJ plugin, which this build leaves out.
 
 Fiji's updater lets one update site override a file from another; the site
 listed last wins. The packages therefore list our site after the official one.
@@ -31,6 +32,25 @@ from xml.sax.saxutils import quoteattr
 
 SITE_NAME = "Ramona Optics"
 WELCOME = Path(__file__).with_name("WELCOME.md")
+# An update site cannot remove a file of another site: the updater ignores a
+# record without a version when a lower site has one. A jar without classes
+# and without plugins.config has the same effect and stays in place.
+PLACEHOLDER = "plugins/FlowJ_-0.0.0-disabled.jar"
+PLACEHOLDER_README = """\
+This build of Fiji does not include the FlowJ plugin (FlowJ, SurfaceJ, VolumeJ
+and Volume Reconstructor). This empty file takes its place, so that the updater
+does not install the plugin again.
+
+FlowJ itself is available from https://github.com/fiji/FlowJ
+"""
+# What JarDigest.java prints for the placeholder. test_updater.sh fails with
+# "locally modified files" when this no longer matches.
+PLACEHOLDER_CHECKSUM = "3d26651d3026a583245841b9525fc8a67536bd0f"
+# How the files that carry a version in their name appear in Fiji's database.
+VERSIONED = {
+    "jars/ij.jar": r'jars/ij-1\.[^"/]*\.jar',
+    "plugins/FlowJ_.jar": r'plugins/FlowJ_[^"/]*\.jar',
+}
 # Release v1.54p-ramona.1 changed this file without listing it on the update site.
 UNLISTED_WELCOME = {
     "timestamp": "20261223011120",
@@ -66,7 +86,23 @@ def released_versions(database):
 
 def file_key(filename):
     """The name without the version, which is how the updater matches files."""
-    return "jars/ij.jar" if filename.startswith("jars/ij-") else filename
+    if filename.startswith("jars/ij-"):
+        return "jars/ij.jar"
+    if filename.startswith("plugins/FlowJ_"):
+        return "plugins/FlowJ_.jar"
+    return filename
+
+
+def write_placeholder(directory):
+    """Write the empty jar, the same bytes every time, and return its path."""
+    path = Path(directory) / Path(PLACEHOLDER).name
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_STORED) as jar:
+        for name, text in (
+            ("META-INF/MANIFEST.MF", "Manifest-Version: 1.0\r\n\r\n"),
+            ("README.txt", PLACEHOLDER_README),
+        ):
+            jar.writestr(zipfile.ZipInfo(name, (2000, 1, 1, 0, 0, 0)), text)
+    return path
 
 
 def our_files(args):
@@ -82,6 +118,12 @@ def our_files(args):
             "ImageJ with Zstandard TIFF support and metadata for compressed stacks.",
         ),
         ("WELCOME.md", WELCOME, welcome, "Welcome text of the Ramona Optics build."),
+        (
+            PLACEHOLDER,
+            write_placeholder(args.scratch),
+            PLACEHOLDER_CHECKSUM,
+            "An empty file: this build does not include FlowJ.",
+        ),
     ]
 
 
@@ -113,7 +155,6 @@ def make_site(args):
         raise SystemExit("error: the previous release has a newer timestamp")
     released.setdefault("WELCOME.md", [UNLISTED_WELCOME])
     out = Path(args.out)
-    (out / "jars").mkdir(parents=True, exist_ok=True)
     plugins = []
     for file in our_files(args):
         filename, source, checksum, _ = file
@@ -121,7 +162,9 @@ def make_site(args):
             v for v in released.get(file_key(filename), []) if v["checksum"] != checksum
         ]
         # The updater downloads <site>/<filename>-<timestamp>
-        shutil.copyfile(source, out / f"{filename}-{args.timestamp}")
+        target = out / f"{filename}-{args.timestamp}"
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(source, target)
         plugins.append(plugin_xml(file, args.timestamp, previous))
         print(f"{out}: {filename}, {len(previous)} earlier versions")
     write_gz(
@@ -139,9 +182,7 @@ def make_site(args):
 def patch_database(text, files, timestamp, url):
     """Point the records of our files at our update site."""
     for file in files:
-        pattern = re.escape(file[0])
-        if file_key(file[0]) == "jars/ij.jar":
-            pattern = r'jars/ij-1\.[^"/]*\.jar'
+        pattern = VERSIONED.get(file_key(file[0]), re.escape(file[0]))
         plugin = plugin_xml(file, timestamp, site=SITE_NAME)
         text, count = re.subn(
             rf'<plugin [^>]*filename="{pattern}"[^>]*>.*?</plugin>',
@@ -170,11 +211,15 @@ def package(args):
         expected = f"Fiji/jars/ij-{jar.stem.split('-')[1]}.jar"
         if stock != [expected]:
             raise SystemExit(f"error: expected {expected} in the zip, found {stock}")
+        flowj = [n for n in names if re.fullmatch(r"Fiji/plugins/FlowJ_[^/]*\.jar", n)]
+        if len(flowj) != 1:
+            raise SystemExit(f"error: expected one FlowJ jar in the zip, found {flowj}")
         database = z.read("Fiji/db.xml.gz")
         checksums = z.read("Fiji/.checksums").decode("utf-8")
     with tempfile.TemporaryDirectory() as tmp:
         fiji = Path(tmp) / "Fiji"
         (fiji / "jars").mkdir(parents=True)
+        (fiji / "plugins").mkdir()
         for filename, source, *_ in files:
             shutil.copyfile(source, fiji / filename)
         write_gz(
@@ -191,11 +236,13 @@ def package(args):
             "".join(
                 line
                 for line in checksums.splitlines(True)
-                if "jars/ij-1." not in line and "WELCOME.md" not in line
+                if "jars/ij-1." not in line
+                and "WELCOME.md" not in line
+                and "plugins/FlowJ_" not in line
             )
         )
         # Editing in place keeps permissions, symlinks and signatures intact.
-        subprocess.run(["zip", "-q", "-d", archive, stock[0]], check=True)
+        subprocess.run(["zip", "-q", "-d", archive, stock[0], flowj[0]], check=True)
         subprocess.run(["zip", "-q", "-r", "-D", archive, "Fiji"], cwd=tmp, check=True)
     print(f"{archive}: {stock[0]} replaced by {jar.name}")
 
@@ -216,7 +263,8 @@ def main():
         command.add_argument("--checksum", required=True, help="from JarDigest.java")
         command.add_argument("--timestamp", required=True, help="YYYYMMDDhhmmss")
     args = parser.parse_args()
-    args.run(args)
+    with tempfile.TemporaryDirectory() as args.scratch:
+        args.run(args)
 
 
 if __name__ == "__main__":

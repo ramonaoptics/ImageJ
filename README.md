@@ -13,8 +13,9 @@ ImageJ, with two additions that we use every day at
 or add the update site `https://ramonaoptics.github.io/ImageJ/` to the Fiji you
 already have (*Help > Update... > Manage Update Sites*).
 
-Both additions are proposed to ImageJ itself, and everything else is the
-official Fiji, which keeps updating itself as usual. Fiji and ImageJ are the
+Both additions are proposed to ImageJ itself. This build also leaves out one
+plugin, FlowJ, which gets in the way of other plugins that we use. Everything
+else is the official Fiji, which keeps updating itself as usual. Fiji and ImageJ are the
 work of [their authors and communities](https://imagej.net/people/), to whom we
 are very grateful. If something is wrong with this build, please
 [tell us](https://github.com/ramonaoptics/ImageJ/issues) first.

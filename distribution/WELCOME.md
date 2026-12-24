@@ -16,5 +16,6 @@ This is an unofficial build of Fiji, provided by
 [Ramona Optics](https://github.com/ramonaoptics/ImageJ). It differs from
 the official one in `ij.jar`, which adds Zstandard TIFF support and keeps
 the metadata of compressed stacks, and in the update site for that file.
+It also leaves out the FlowJ plugin.
 Please report problems with this build
 [to us](https://github.com/ramonaoptics/ImageJ/issues) first.

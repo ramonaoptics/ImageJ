@@ -8,6 +8,7 @@
 #   1. a fresh package keeps the patched ij.jar when updating
 #   2. a package of an older release of ours updates to the current one
 #   3. an ordinary Fiji gets the patched ij.jar by adding our update site
+#   4. none of them has the FlowJ plugin afterwards, only its empty placeholder
 #
 # Our releases are dated 2020 here, older than the official ij.jar, to show that
 # a newer official one does not win.
@@ -44,7 +45,7 @@ update() {  # Update, then apply the staged files as Fiji does when starting.
     exit 1
   fi
   [[ -d "$fiji/update" ]] || return 0
-  mkdir "$fiji/replaced"
+  mkdir -p "$fiji/replaced"
   while read -r file; do
     mkdir -p "$fiji/$(dirname "$file")" "$fiji/replaced/$(dirname "$file")"
     if [[ -e "$fiji/$file" ]]; then
@@ -61,6 +62,17 @@ expect_patched() {  # <Fiji directory> <description>
   local found
   found=$(cd "$1/jars" && ls ij-1.*.jar)
   if [[ "$found" != "$(basename "$jar")" ]] || ! cmp "$1/jars/$found" "$jar"; then
+    echo "FAIL  $2: found $found"
+    exit 1
+  fi
+  echo "ok    $2"
+}
+
+expect_no_flowj() {  # <Fiji directory> <description>
+  local found
+  found=$(cd "$1/plugins" && ls FlowJ_*)
+  if [[ "$found" != "FlowJ_-0.0.0-disabled.jar" ]] ||
+    unzip -Z1 "$1/plugins/$found" | grep -E '\.class$|^plugins\.config$'; then
     echo "FAIL  $2: found $found"
     exit 1
   fi
@@ -103,8 +115,10 @@ expect_unmodified() {  # <Fiji directory> <description>
 }
 
 expect_unmodified "$work/fresh/Fiji" "a fresh package has no modified files"
+expect_no_flowj "$work/fresh/Fiji" "a fresh package has no FlowJ"
 update "$work/fresh/Fiji"
 expect_patched "$work/fresh/Fiji" "updating keeps the patched ij.jar"
+expect_no_flowj "$work/fresh/Fiji" "updating does not bring FlowJ back"
 
 update "$work/old/Fiji"
 expect_patched "$work/old/Fiji" "an older release updates to this one"
@@ -114,3 +128,7 @@ unzip -q "$zip" -d "$work/stock"
 updater "$work/stock/Fiji" add-update-site "Ramona Optics" "$url"
 update "$work/stock/Fiji"
 expect_patched "$work/stock/Fiji" "an ordinary Fiji can switch to the patched ij.jar"
+expect_no_flowj "$work/stock/Fiji" "its FlowJ is replaced by the placeholder"
+expect_unmodified "$work/stock/Fiji" "it has no modified files afterwards"
+update "$work/stock/Fiji"
+expect_no_flowj "$work/stock/Fiji" "a second update does not bring FlowJ back"
